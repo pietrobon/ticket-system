@@ -1,0 +1,10 @@
+# Python dependencies for Support Ticket System
+
+# Web framework
+streamlit>=1.29.0
+
+# Database connectivity
+psycopg2-binary>=2.9.9
+
+# Databricks SDK for OAuth authentication
+databricks-sdk>=0.118.0
