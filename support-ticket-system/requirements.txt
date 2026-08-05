@@ -1,10 +1,11 @@
-# Python dependencies for Support Ticket System
+# Python dependencies for Support Ticket System.
+# Versions are pinned so a redeploy builds exactly what was tested.
 
-# Web framework
-streamlit>=1.29.0
+# Web framework (also preinstalled in the Apps runtime; pinned for determinism)
+streamlit==1.38.0
 
-# Database connectivity
-psycopg2-binary>=2.9.9
+# Postgres driver — NOT preinstalled in the Apps runtime, required for Lakebase
+psycopg2-binary==2.9.10
 
-# Databricks SDK for OAuth authentication
-databricks-sdk>=0.118.0
+# Databricks SDK — 0.81.0+ is required for the w.postgres (Lakebase) client
+databricks-sdk==0.123.0

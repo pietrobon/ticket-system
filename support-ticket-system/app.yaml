@@ -1,5 +1,9 @@
-# Databricks App Configuration
-# This file defines how the Support Ticket System app should run
+# Databricks App configuration.
+#
+# Only `command` and `env` belong here. Resources (the Lakebase database) are
+# declared on the app itself — see ../databricks.yml. Attaching the Lakebase
+# `postgres` resource makes Databricks inject PGHOST, PGPORT, PGDATABASE,
+# PGUSER, PGSSLMODE and LAKEBASE_ENDPOINT into this process automatically.
 
 command:
   - "streamlit"
@@ -14,8 +18,7 @@ command:
   - "--browser.gatherUsageStats"
   - "false"
 
-resources:
-  - name: lakebase
-    postgres:
-      branch: projects/ticket-system/branches/production
-      database: databricks-postgres
+env:
+  # Stream Python logs straight to `databricks apps logs`.
+  - name: PYTHONUNBUFFERED
+    value: "1"

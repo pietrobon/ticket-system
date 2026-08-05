@@ -4,10 +4,35 @@ This module provides reusable utility functions for UI rendering,
 validation, and common operations.
 """
 
+import logging
 import streamlit as st
 import re
 from typing import Optional
 from models import Ticket, Message, TicketStatus
+
+logger = logging.getLogger(__name__)
+
+
+def get_current_user() -> Optional[str]:
+    """Get the signed-in user's email from the Databricks Apps proxy.
+
+    Databricks Apps authenticates the user and forwards their identity in
+    request headers, so the app never has to trust a self-declared address.
+    Returns None when running outside Databricks (local development).
+
+    Returns:
+        The authenticated user's email, or None if unavailable
+    """
+    try:
+        headers = st.context.headers or {}
+    except Exception:
+        return None
+
+    for header in ("X-Forwarded-Email", "X-Forwarded-Preferred-Username"):
+        value = headers.get(header)
+        if value:
+            return value
+    return None
 
 
 def validate_email(email: str) -> bool:
@@ -149,7 +174,7 @@ def init_session_state() -> None:
         st.session_state.view_mode = 'list'
     
     if 'user_email' not in st.session_state:
-        st.session_state.user_email = ""
+        st.session_state.user_email = get_current_user() or ""
 
 
 def load_custom_css() -> None:
@@ -234,6 +259,20 @@ def show_error(message: str) -> None:
         message: Error message to display
     """
     st.error(f"⚠️ {message}")
+
+
+def report_error(message: str, error: Exception) -> None:
+    """Log an exception server-side and show the user a safe message.
+
+    Stack traces can expose hostnames, roles and query structure, so they go to
+    the app logs (``databricks apps logs <app>``) and never to the browser.
+
+    Args:
+        message: User-facing description of what failed
+        error: The exception to log
+    """
+    logger.exception("%s: %s", message, error)
+    show_error(f"{message}. The details were written to the app logs.")
 
 
 def show_success(message: str) -> None:
