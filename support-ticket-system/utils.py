@@ -12,7 +12,7 @@ from typing import Optional
 
 import streamlit as st
 
-from models import Message, Ticket, TicketStatus
+from models import Message, Ticket, TicketPriority, TicketStatus
 
 logger = logging.getLogger(__name__)
 
@@ -106,14 +106,22 @@ def validate_ticket_title(title: str) -> tuple[bool, Optional[str]]:
     Returns:
         Tuple of (is_valid, error_message)
     """
-    if not title or not title.strip():
-        return False, "Title cannot be empty"
+    cleaned = (title or "").strip()
 
-    if len(title) < 5:
-        return False, "Title must be at least 5 characters"
+    if not cleaned:
+        return False, "Give the ticket a title so people can recognise it in the list."
 
-    if len(title) > 255:
-        return False, "Title must be less than 255 characters"
+    if len(cleaned) < 5:
+        return False, (
+            f"The title is only {len(cleaned)} characters — use at least 5 "
+            "so it describes the problem."
+        )
+
+    if len(cleaned) > 255:
+        return False, (
+            f"The title is {len(cleaned)} characters, {len(cleaned) - 255} over the "
+            "255 limit. Put the detail in the description instead."
+        )
 
     return True, None
 
@@ -128,13 +136,33 @@ def validate_message(message: str, max_length: int = 5000) -> tuple[bool, Option
     Returns:
         Tuple of (is_valid, error_message)
     """
-    if not message or not message.strip():
-        return False, "Message cannot be empty"
+    cleaned = (message or "").strip()
 
-    if len(message) > max_length:
-        return False, f"Message must be less than {max_length} characters"
+    if not cleaned:
+        return False, "The message is empty — write something before sending."
+
+    if len(cleaned) > max_length:
+        return False, (
+            f"The message is {len(cleaned)} characters, "
+            f"{len(cleaned) - max_length} over the {max_length} limit."
+        )
 
     return True, None
+
+
+def show_errors(errors: list[str]) -> None:
+    """Show every validation problem at once instead of one at a time.
+
+    Args:
+        errors: Messages to display
+    """
+    if len(errors) == 1:
+        show_error(errors[0])
+    elif errors:
+        show_error(
+            "Please fix the following:\n"
+            + "\n".join(f"- {error}" for error in errors)
+        )
 
 
 def render_status_badge(status: str) -> None:
@@ -154,6 +182,23 @@ def render_status_badge(status: str) -> None:
         st.badge(status, color="gray")
 
 
+def render_priority_badge(priority: str) -> None:
+    """Render a coloured priority badge.
+
+    Args:
+        priority: Priority string
+    """
+    try:
+        priority_enum = TicketPriority.from_string(priority)
+        st.badge(
+            priority_enum.display_name(),
+            icon=priority_enum.icon(),
+            color=priority_enum.badge_color(),
+        )
+    except ValueError:
+        st.badge(priority, color="gray")
+
+
 def render_ticket_card(ticket: Ticket) -> bool:
     """Render one ticket as a bordered card.
 
@@ -164,17 +209,19 @@ def render_ticket_card(ticket: Ticket) -> bool:
         True if the user asked to open this ticket
     """
     with st.container(border=True):
-        details, status, action = st.columns([6, 2, 1.4], vertical_alignment="center")
+        details, badges, action = st.columns([6, 2, 1.4], vertical_alignment="center")
 
         with details:
             st.markdown(f"**{ticket.title}**")
             st.caption(
-                f"#{ticket.ticket_id} · {display_name(ticket.created_by)} · "
+                f"#{ticket.ticket_id} · {ticket.category.title()} · "
+                f"{display_name(ticket.created_by)} · "
                 f"{relative_time(ticket.created_at)}"
             )
 
-        with status:
+        with badges:
             render_status_badge(ticket.status)
+            render_priority_badge(ticket.priority)
 
         with action:
             return st.button(
@@ -235,6 +282,12 @@ def init_session_state() -> None:
 
     if 'search' not in st.session_state:
         st.session_state.search = ""
+
+    if 'priority_filter' not in st.session_state:
+        st.session_state.priority_filter = "All"
+
+    if 'category_filter' not in st.session_state:
+        st.session_state.category_filter = "All"
 
 
 def show_error(message: str) -> None:

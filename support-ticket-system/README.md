@@ -7,9 +7,12 @@ A support ticket management system built with Streamlit and backed by Databricks
 * **View All Tickets** - Browse all support tickets with status badges
 * **Create Tickets** - Submit new support requests with initial messages
 * **Ticket Details** - View full ticket history and conversation thread
-* **Status Management** - Update ticket status (open, in_progress, resolved)
+* **Status Management** - Update ticket status (open, in_progress, resolved); every change stamps `updated_at`
+* **Priority & Category** - Classify tickets (low/medium/high/urgent, and access/data/dashboard/performance/billing/other)
+* **Filtering & Search** - Filter by status, priority and category, or search by title and reporter
+* **Delete with Confirmation** - Deleting a ticket requires confirming in a modal that names the ticket and its message count
 * **Message Threading** - Add messages to tickets for collaborative support
-* **Real-time Stats** - Dashboard showing ticket counts by status
+* **Statistics** - Ticket counts by status, plus an unresolved-by-priority breakdown
 * **Authenticated Identity** - The author is taken from the Databricks-authenticated user, not typed in
 * **Beautiful UI** - Gradient background, status badges, and clean cards
 
@@ -25,6 +28,8 @@ support-ticket-system/
 ├── models.py           # Data models (Ticket, Message, etc.)
 ├── utils.py            # UI utilities and helpers
 ├── app.yaml            # Databricks App configuration
+├── .streamlit/         # Theme (config.toml)
+├── sql/                # Schema migrations
 ├── requirements.txt    # Python dependencies
 └── README.md           # This file
 ```
@@ -47,13 +52,23 @@ The application uses two related tables in Lakebase Postgres:
 ### tickets
 ```sql
 CREATE TABLE tickets (
-    ticket_id SERIAL PRIMARY KEY,
-    title VARCHAR(255) NOT NULL,
-    status VARCHAR(50) NOT NULL,
+    ticket_id  SERIAL PRIMARY KEY,
+    title      VARCHAR(255) NOT NULL,
+    status     VARCHAR(50)  NOT NULL CHECK (status IN ('open', 'in_progress', 'resolved')),
+    priority   VARCHAR(20)  NOT NULL DEFAULT 'medium'
+                            CHECK (priority IN ('low', 'medium', 'high', 'urgent')),
+    category   VARCHAR(50)  NOT NULL DEFAULT 'other',
     created_by VARCHAR(100) NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX idx_tickets_status ON tickets (status);
 ```
+
+`updated_at` is stamped by the app whenever the status or priority changes.
+Migrations live in `sql/`; apply them with the endpoint credentials before deploying
+code that depends on them.
 
 ### ticket_messages
 ```sql
@@ -64,7 +79,11 @@ CREATE TABLE ticket_messages (
     author VARCHAR(100) NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX idx_ticket_messages_ticket_id ON ticket_messages (ticket_id);
 ```
+
+Deleting a ticket cascades to its messages via the foreign key.
 
 ## 🚀 Deployment
 
