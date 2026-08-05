@@ -167,8 +167,12 @@ class AppConfig:
     layout: str = "centered"
     initial_sidebar_state: str = "expanded"
 
-    # Status options
+    # Ticket taxonomy
     ticket_statuses: tuple = ('open', 'in_progress', 'resolved')
+    ticket_priorities: tuple = ('low', 'medium', 'high', 'urgent')
+    ticket_categories: tuple = (
+        'access', 'data', 'dashboard', 'performance', 'billing', 'other'
+    )
 
     # UI settings
     tickets_per_page: int = 100

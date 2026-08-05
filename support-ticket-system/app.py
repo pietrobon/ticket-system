@@ -13,11 +13,12 @@ from database import (
     get_ticket_repository,
     invalidate_reads,
     load_messages,
+    load_priority_counts,
     load_status_counts,
     load_ticket,
     load_tickets,
 )
-from models import Message, Ticket, TicketStats, TicketStatus
+from models import Message, Ticket, TicketPriority, TicketStats, TicketStatus
 from utils import (
     display_name,
     get_current_user,
@@ -25,10 +26,12 @@ from utils import (
     relative_time,
     render_empty_state,
     render_message,
+    render_priority_badge,
     render_status_badge,
     render_ticket_card,
     report_error,
     show_error,
+    show_errors,
     show_info,
     show_success,
     validate_email,
@@ -85,13 +88,31 @@ def new_ticket_dialog() -> None:
     title = st.text_input(
         "Title",
         placeholder="Brief description of the issue",
+        help="Between 5 and 255 characters — this is what shows in the list.",
     )
     description = st.text_area(
         "Description",
         placeholder="What happened? What did you expect?",
         height=160,
         max_chars=app_config.max_message_length,
+        help="Optional, but the more detail the faster this gets resolved.",
     )
+
+    priority_col, category_col = st.columns(2)
+    with priority_col:
+        priority = st.selectbox(
+            "Priority",
+            options=list(app_config.ticket_priorities),
+            index=list(app_config.ticket_priorities).index('medium'),
+            format_func=lambda value: TicketPriority.from_string(value).display_name(),
+        )
+    with category_col:
+        category = st.selectbox(
+            "Category",
+            options=list(app_config.ticket_categories),
+            index=list(app_config.ticket_categories).index('other'),
+            format_func=str.title,
+        )
 
     if identity:
         st.caption(f"Filed as {identity}")
@@ -104,29 +125,37 @@ def new_ticket_dialog() -> None:
         )
 
     if st.button("Create ticket", type="primary", icon=":material/send:"):
+        errors = []
+
         title_valid, title_error = validate_ticket_title(title)
         if not title_valid:
-            show_error(title_error)
-            return
+            errors.append(title_error)
 
         if not validate_email(created_by):
-            show_error("Please enter a valid email address")
-            return
+            errors.append(
+                "That email address does not look right — use the form "
+                "`name@company.com`."
+            )
 
         if description:
             message_valid, message_error = validate_message(
                 description, app_config.max_message_length
             )
             if not message_valid:
-                show_error(message_error)
-                return
+                errors.append(message_error)
+
+        if errors:
+            show_errors(errors)
+            return
 
         try:
-            ticket_id = get_ticket_repository().create_ticket(title, created_by)
+            ticket_id = get_ticket_repository().create_ticket(
+                title.strip(), created_by, priority, category
+            )
 
             if description:
                 get_message_repository().add_message(
-                    ticket_id, description, created_by
+                    ticket_id, description.strip(), created_by
                 )
 
             invalidate_reads()
@@ -170,6 +199,17 @@ def render_sidebar() -> None:
             with right:
                 st.metric("In progress", stats.in_progress_count, border=True)
                 st.metric("Total", stats.total_count, border=True)
+
+            # Listed in severity order — a bar chart sorts the labels
+            # alphabetically, which reads as noise for an ordered scale.
+            priority_counts = load_priority_counts()
+            st.caption("Unresolved by priority")
+            for priority in reversed(app_config.ticket_priorities):
+                badge, count = st.columns([3, 1], vertical_alignment="center")
+                with badge:
+                    render_priority_badge(priority)
+                with count:
+                    st.markdown(f"**{priority_counts.get(priority, 0)}**")
         except Exception as e:
             report_error("Could not load ticket stats", e)
 
@@ -187,6 +227,10 @@ def render_ticket_list() -> None:
     except Exception as e:
         report_error("Could not load tickets", e)
         return
+
+    notice = st.session_state.pop('deleted_notice', None)
+    if notice:
+        show_success(notice)
 
     st.subheader("Tickets")
 
@@ -209,12 +253,41 @@ def render_ticket_list() -> None:
             label_visibility="collapsed",
         )
 
+    priority_col, category_col = st.columns(2)
+    with priority_col:
+        st.session_state.priority_filter = st.selectbox(
+            "Priority",
+            options=["All", *app_config.ticket_priorities],
+            index=(["All", *app_config.ticket_priorities]
+                   .index(st.session_state.priority_filter)),
+            format_func=lambda value: (
+                "Any priority" if value == "All"
+                else TicketPriority.from_string(value).display_name()
+            ),
+            label_visibility="collapsed",
+        )
+    with category_col:
+        st.session_state.category_filter = st.selectbox(
+            "Category",
+            options=["All", *app_config.ticket_categories],
+            index=(["All", *app_config.ticket_categories]
+                   .index(st.session_state.category_filter)),
+            format_func=lambda value: (
+                "Any category" if value == "All" else value.title()
+            ),
+            label_visibility="collapsed",
+        )
+
     status_filter = st.session_state.status_filter
+    priority_filter = st.session_state.priority_filter
+    category_filter = st.session_state.category_filter
     search = st.session_state.search.strip().lower()
 
     visible = [
         ticket for ticket in tickets
         if (status_filter == "All" or ticket.status == status_filter)
+        and (priority_filter == "All" or ticket.priority == priority_filter)
+        and (category_filter == "All" or ticket.category == category_filter)
         and (
             not search
             or search in ticket.title.lower()
@@ -264,6 +337,62 @@ def update_status(ticket_id: int, widget_key: str) -> None:
         report_error("Could not update the status", e)
 
 
+def update_priority(ticket_id: int, widget_key: str) -> None:
+    """Persist a priority change made from the detail view.
+
+    Args:
+        ticket_id: Ticket being updated
+        widget_key: Session-state key of the priority control
+    """
+    new_priority = st.session_state.get(widget_key)
+    if not new_priority:
+        return
+
+    try:
+        get_ticket_repository().update_ticket_priority(ticket_id, new_priority)
+        invalidate_reads()
+    except Exception as e:
+        report_error("Could not update the priority", e)
+
+
+@st.dialog("Delete ticket")
+def confirm_delete_dialog(ticket: Ticket, message_count: int) -> None:
+    """Ask for confirmation before deleting a ticket.
+
+    Args:
+        ticket: The ticket about to be deleted
+        message_count: How many messages will go with it
+    """
+    st.markdown(f"**#{ticket.ticket_id} · {ticket.title}**")
+    st.warning(
+        f"This permanently deletes the ticket and its {message_count} "
+        f"message{'s' if message_count != 1 else ''}. It cannot be undone.",
+        icon=":material/warning:",
+    )
+
+    cancel, delete = st.columns(2)
+    with cancel:
+        if st.button("Cancel", width="stretch"):
+            st.rerun()
+    with delete:
+        if st.button(
+            "Delete permanently",
+            type="primary",
+            icon=":material/delete_forever:",
+            width="stretch",
+        ):
+            try:
+                get_ticket_repository().delete_ticket(ticket.ticket_id)
+                invalidate_reads()
+                st.session_state.deleted_notice = (
+                    f"Ticket #{ticket.ticket_id} was deleted."
+                )
+                go_to('list')
+                st.rerun()
+            except Exception as e:
+                report_error("Could not delete the ticket", e)
+
+
 def render_ticket_detail() -> None:
     """Render the detail view for a single ticket."""
     ticket_id = st.session_state.selected_ticket
@@ -285,31 +414,61 @@ def render_ticket_detail() -> None:
 
     ticket = Ticket.from_dict(ticket_data)
 
-    if st.button("Back to tickets", icon=":material/arrow_back:", type="tertiary"):
-        go_to('list')
-        st.rerun()
+    back, delete = st.columns([3, 1], vertical_alignment="center")
+    with back:
+        if st.button("Back to tickets", icon=":material/arrow_back:", type="tertiary"):
+            go_to('list')
+            st.rerun()
+    with delete:
+        if st.button(
+            "Delete",
+            icon=":material/delete:",
+            type="tertiary",
+            width="stretch",
+        ):
+            confirm_delete_dialog(ticket, len(load_messages(ticket_id)))
 
     with st.container(border=True):
-        heading, badge = st.columns([4, 1.4], vertical_alignment="center")
+        heading, badges = st.columns([4, 1.4], vertical_alignment="center")
         with heading:
             st.markdown(f"### {ticket.title}")
             st.caption(
-                f"#{ticket.ticket_id} · opened by {display_name(ticket.created_by)} · "
-                f"{relative_time(ticket.created_at)}"
+                f"#{ticket.ticket_id} · {ticket.category.title()} · opened by "
+                f"{display_name(ticket.created_by)} · "
+                f"{relative_time(ticket.created_at)} · updated "
+                f"{relative_time(ticket.updated_at)}"
             )
-        with badge:
+        with badges:
             render_status_badge(ticket.status)
+            render_priority_badge(ticket.priority)
 
-        status_key = f"status_{ticket.ticket_id}"
-        st.segmented_control(
-            "Status",
-            options=list(app_config.ticket_statuses),
-            format_func=lambda value: TicketStatus.from_string(value).display_name(),
-            default=ticket.status,
-            key=status_key,
-            on_change=update_status,
-            args=(ticket.ticket_id, status_key),
-        )
+        status_col, priority_col = st.columns(2)
+
+        with status_col:
+            status_key = f"status_{ticket.ticket_id}"
+            st.segmented_control(
+                "Status",
+                options=list(app_config.ticket_statuses),
+                format_func=lambda value: TicketStatus.from_string(value).display_name(),
+                default=ticket.status,
+                key=status_key,
+                on_change=update_status,
+                args=(ticket.ticket_id, status_key),
+            )
+
+        with priority_col:
+            priority_key = f"priority_{ticket.ticket_id}"
+            st.selectbox(
+                "Priority",
+                options=list(app_config.ticket_priorities),
+                index=list(app_config.ticket_priorities).index(ticket.priority),
+                format_func=lambda value: TicketPriority.from_string(
+                    value
+                ).display_name(),
+                key=priority_key,
+                on_change=update_priority,
+                args=(ticket.ticket_id, priority_key),
+            )
 
     try:
         messages = [Message.from_dict(m) for m in load_messages(ticket_id)]

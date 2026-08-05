@@ -242,7 +242,8 @@ class TicketRepository:
             List of ticket dictionaries
         """
         query = """
-            SELECT ticket_id, title, status, created_by, created_at
+            SELECT ticket_id, title, status, priority, category,
+                   created_by, created_at, updated_at
             FROM tickets
             ORDER BY created_at DESC
             LIMIT %s
@@ -259,32 +260,43 @@ class TicketRepository:
             Ticket dictionary or None if not found
         """
         query = """
-            SELECT ticket_id, title, status, created_by, created_at
+            SELECT ticket_id, title, status, priority, category,
+                   created_by, created_at, updated_at
             FROM tickets
             WHERE ticket_id = %s
         """
         return self.db.execute_query(query, (ticket_id,), fetch='one')
 
-    def create_ticket(self, title: str, created_by: str) -> int:
+    def create_ticket(
+        self,
+        title: str,
+        created_by: str,
+        priority: str = 'medium',
+        category: str = 'other',
+    ) -> int:
         """Create a new ticket.
 
         Args:
             title: Ticket title
             created_by: Email of the ticket creator
+            priority: How urgent the ticket is
+            category: What the ticket is about
 
         Returns:
             ID of the newly created ticket
         """
         query = """
-            INSERT INTO tickets (title, status, created_by)
-            VALUES (%s, 'open', %s)
+            INSERT INTO tickets (title, status, priority, category, created_by)
+            VALUES (%s, 'open', %s, %s, %s)
             RETURNING ticket_id
         """
-        result = self.db.execute_query(query, (title, created_by), fetch='one')
+        result = self.db.execute_query(
+            query, (title, priority, category, created_by), fetch='one'
+        )
         return result['ticket_id']
 
     def update_ticket_status(self, ticket_id: int, new_status: str) -> None:
-        """Update the status of a ticket.
+        """Update the status of a ticket and stamp updated_at.
 
         Args:
             ticket_id: ID of the ticket to update
@@ -292,10 +304,36 @@ class TicketRepository:
         """
         query = """
             UPDATE tickets
-            SET status = %s
+            SET status = %s, updated_at = CURRENT_TIMESTAMP
             WHERE ticket_id = %s
         """
         self.db.execute_query(query, (new_status, ticket_id), fetch='none')
+
+    def update_ticket_priority(self, ticket_id: int, new_priority: str) -> None:
+        """Update the priority of a ticket and stamp updated_at.
+
+        Args:
+            ticket_id: ID of the ticket to update
+            new_priority: New priority value
+        """
+        query = """
+            UPDATE tickets
+            SET priority = %s, updated_at = CURRENT_TIMESTAMP
+            WHERE ticket_id = %s
+        """
+        self.db.execute_query(query, (new_priority, ticket_id), fetch='none')
+
+    def delete_ticket(self, ticket_id: int) -> None:
+        """Delete a ticket and its messages.
+
+        The ``ticket_messages.ticket_id`` foreign key is ``ON DELETE CASCADE``,
+        so the conversation goes with it.
+
+        Args:
+            ticket_id: ID of the ticket to delete
+        """
+        query = "DELETE FROM tickets WHERE ticket_id = %s"
+        self.db.execute_query(query, (ticket_id,), fetch='none')
 
     def get_ticket_count_by_status(self) -> Dict[str, int]:
         """Get count of tickets grouped by status.
@@ -310,6 +348,21 @@ class TicketRepository:
         """
         results = self.db.execute_query(query, fetch='all')
         return {row['status']: row['count'] for row in results}
+
+    def get_ticket_count_by_priority(self) -> Dict[str, int]:
+        """Get count of unresolved tickets grouped by priority.
+
+        Returns:
+            Dictionary with priority as key and count as value
+        """
+        query = """
+            SELECT priority, COUNT(*) as count
+            FROM tickets
+            WHERE status <> 'resolved'
+            GROUP BY priority
+        """
+        results = self.db.execute_query(query, fetch='all')
+        return {row['priority']: row['count'] for row in results}
 
 
 class MessageRepository:
@@ -448,6 +501,16 @@ def load_status_counts() -> Dict[str, int]:
 
 
 @st.cache_data(ttl=app_config.cache_ttl, show_spinner=False)
+def load_priority_counts() -> Dict[str, int]:
+    """Load unresolved ticket counts grouped by priority.
+
+    Returns:
+        Dictionary of priority to count
+    """
+    return get_ticket_repository().get_ticket_count_by_priority()
+
+
+@st.cache_data(ttl=app_config.cache_ttl, show_spinner=False)
 def load_messages(ticket_id: int) -> List[Dict[str, Any]]:
     """Load the messages for a ticket.
 
@@ -465,4 +528,5 @@ def invalidate_reads() -> None:
     load_tickets.clear()
     load_ticket.clear()
     load_status_counts.clear()
+    load_priority_counts.clear()
     load_messages.clear()
