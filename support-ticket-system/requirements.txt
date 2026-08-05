@@ -6,6 +6,16 @@
 # so a newer version is installed at build time.
 streamlit==1.61.0
 
+# Pinned because streamlit declares `starlette` with no upper bound, so each
+# rebuild picks up whatever is newest. starlette 1.4.0 added a required
+# keyword-only `thread_minimum_size` to GZipResponder.__init__; Streamlit
+# 1.61.0 subclasses it and calls it without that argument, so every HTTP
+# request dies with:
+#   TypeError: GZipResponder.__init__() missing 1 required keyword-only
+#   argument: 'thread_minimum_size'
+# Revisit when a Streamlit release supports starlette 1.4.
+starlette==1.3.1
+
 # Postgres driver — NOT preinstalled in the Apps runtime, required for Lakebase
 psycopg2-binary==2.9.10
 
