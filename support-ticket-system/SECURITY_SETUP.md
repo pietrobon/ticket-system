@@ -1,297 +1,99 @@
-# 🔐 Security Setup Guide
+# 🔐 Security Setup
 
-## Overview
+## Credential model
 
-This app uses **secure credential management** through Databricks secrets. No passwords or tokens are stored in code, making it safe to publish on GitHub.
+The app holds **no credential at all**. There is no password in the code, in
+the repo, or in a Databricks secret scope.
 
-## Service Account
+Instead, the Lakebase database is attached to the app as a `postgres` resource
+(declared in [`../databricks.yml`](../databricks.yml)). Databricks then:
 
-### Created Role
+1. creates a Postgres role for the app's **service principal**;
+2. injects `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGSSLMODE` and
+   `PGAPPNAME` into the app process at deploy time.
 
-**Username:** `ticket_app_service`
-**Password:** *(stored in Databricks secrets - see below)*
-**Database:** `databricks_postgres`
-**Host:** `ep-round-glade-d8wztctv.database.us-east-2.cloud.databricks.com`
+At connection time the app mints a **short-lived OAuth token** (valid one hour)
+for its own identity and uses it as the Postgres password:
 
-### Permissions
+```python
+token = WorkspaceClient().postgres.generate_database_credential(
+    endpoint=endpoint_path
+).token
+```
 
-The service account has **limited permissions** for security:
+`database.py` rebuilds its connection pool every 45 minutes so no connection is
+ever opened with a token that is about to expire, and retries once on
+`OperationalError` to cover token expiry, recycled connections, and the
+endpoint waking from scale-to-zero.
+
+**Note:** Databricks injects `PGHOST` but not `LAKEBASE_ENDPOINT`, and the
+endpoint resource path is what mints tokens. `config.py` resolves it by listing
+the project's endpoints and matching on hostname.
+
+## Granting the app access to existing tables
+
+A service principal with `CAN_CONNECT_AND_CREATE` can create its own objects
+but has no rights on tables that already exist. Because `tickets` and
+`ticket_messages` were created by a user, the SP role needs explicit grants.
+
+Run as the table owner (get the client ID from
+`databricks apps get support-ticket-system` → `service_principal_client_id`,
+and confirm the connecting role with
+`SELECT usename FROM pg_stat_activity WHERE application_name = 'support-ticket-system'`):
 
 ```sql
--- Database access
-GRANT CONNECT ON DATABASE databricks_postgres TO ticket_app_service;
-GRANT USAGE ON SCHEMA public TO ticket_app_service;
+GRANT USAGE ON SCHEMA public TO "<SP_ROLE>";
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "<SP_ROLE>";
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "<SP_ROLE>";
 
--- Table permissions
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ticket_app_service;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ticket_app_service;
-
--- Future objects
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ticket_app_service;
-
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "<SP_ROLE>";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT USAGE, SELECT ON SEQUENCES TO ticket_app_service;
+  GRANT USAGE, SELECT ON SEQUENCES TO "<SP_ROLE>";
 ```
 
-**Note:** The service account **cannot**:
-- Create or drop tables
-- Modify schemas
-- Access other databases
-- Grant permissions to other users
+These grants have already been applied to the current app SP.
 
-## 🔑 Step 1: Store Credentials in Databricks Secrets
+## User identity
 
-### Using Databricks CLI (Recommended)
+Databricks Apps authenticates every visitor and forwards their identity in the
+`X-Forwarded-Email` header. The app reads that header (`utils.get_current_user`)
+and shows the field read-only, so a user cannot file a ticket or post a message
+as someone else. The editable field only appears in local development, where
+the header is absent.
+
+## What must never go in this repo
+
+- Passwords, tokens, connection strings, `.pem`/`.key` files
+- `secrets.yaml`, `secrets.json`, `credentials.json`, `.env`
+
+`.gitignore` covers the usual filenames, but it cannot protect against a
+credential pasted into a Markdown file — that is exactly how the previous
+version of this document leaked a live database password.
+
+## Incident: leaked service-account password
+
+An earlier revision of this file contained the plaintext password for the
+`ticket_app_service` Postgres role, and it was pushed to
+`github.com/pietrobon/ticket-system`. Remediation:
+
+- ✅ The app no longer uses password auth — it uses OAuth as described above.
+- ✅ The `ticket_app_service` role was dropped, so the leaked password grants
+  nothing.
+- ✅ The `ticket-system-secrets` secret scope was deleted.
+- ⏳ **The password is still in git history** (commit `ed4a42d`). Removing it
+  requires rewriting history and force-pushing:
+
+  ```bash
+  git filter-repo --path support-ticket-system/SECURITY_SETUP.md --invert-paths
+  git push --force origin main
+  ```
+
+  Deleting and recreating the GitHub repository is the simpler alternative.
+
+## Verifying the setup
 
 ```bash
-# Install CLI if needed
-pip install databricks-cli
-
-# Configure authentication
-databricks configure --token
-
-# Create secret scope
-databricks secrets create-scope ticket-system-secrets
-
-# Store credentials
-databricks secrets put-secret ticket-system-secrets db-password --string-value "%QX7tPin&3Kea0g^**fiR1*b6JeWryRV"
-databricks secrets put-secret ticket-system-secrets db-user --string-value "ticket_app_service"
-databricks secrets put-secret ticket-system-secrets db-host --string-value "ep-round-glade-d8wztctv.database.us-east-2.cloud.databricks.com"
-databricks secrets put-secret ticket-system-secrets db-name --string-value "databricks_postgres"
-databricks secrets put-secret ticket-system-secrets db-port --string-value "5432"
-databricks secrets put-secret ticket-system-secrets endpoint-name --string-value "projects/ticket-system/branches/production/endpoints/primary"
-
-# Verify secrets were created
-databricks secrets list-secrets ticket-system-secrets
+databricks apps get support-ticket-system --profile <PROFILE>   # resources → postgres
+databricks apps logs support-ticket-system --profile <PROFILE>  # "Opened Lakebase connection pool to …"
 ```
-
-**Expected output:**
-```
-Secret scope: ticket-system-secrets
-Secrets:
-- db-password
-- db-user
-- db-host
-- db-name
-- db-port
-- endpoint-name
-```
-
-### Using Databricks UI
-
-1. Navigate to your Databricks workspace
-2. Click on **Settings** (gear icon) in the left sidebar
-3. Select **Developer** → **Secrets**
-4. Click **Create Scope**
-5. Enter scope name: `ticket-system-secrets`
-6. Click **Create**
-7. For each secret, click **Add Secret**:
-
-| Key | Value |
-|-----|-------|
-| `db-password` | `%QX7tPin&3Kea0g^**fiR1*b6JeWryRV` |
-| `db-user` | `ticket_app_service` |
-| `db-host` | `ep-round-glade-d8wztctv.database.us-east-2.cloud.databricks.com` |
-| `db-name` | `databricks_postgres` |
-| `db-port` | `5432` |
-| `endpoint-name` | `projects/ticket-system/branches/production/endpoints/primary` |
-
-## ✅ Step 2: Verify Configuration
-
-Test that your app can access the secrets:
-
-```python
-# Run this in a Databricks notebook
-from config import DatabaseConfig
-
-# Load configuration
-config = DatabaseConfig.from_secrets()
-
-# Verify settings (password will be hidden)
-print(f"User: {config.user}")
-print(f"Host: {config.host}")
-print(f"Database: {config.database}")
-print(f"Port: {config.port}")
-print(f"Auth Mode: {'OAuth' if config.use_oauth else 'Password'}")
-print(f"Password configured: {config.password is not None}")
-```
-
-**Expected output:**
-```
-User: ticket_app_service
-Host: ep-round-glade-d8wztctv.database.us-east-2.cloud.databricks.com
-Database: databricks_postgres
-Port: 5432
-Auth Mode: Password
-Password configured: True
-```
-
-## 🛠️ Step 3: Test Database Connection
-
-```python
-from database import get_database_connection
-
-# Get database connection
-db = get_database_connection()
-conn = db.get_connection()
-
-# Test query
-with conn.cursor() as cur:
-    cur.execute("SELECT COUNT(*) FROM tickets")
-    count = cur.fetchone()[0]
-    print(f"✅ Connected! Found {count} tickets")
-
-conn.close()
-```
-
-## 🔄 Authentication Modes
-
-The app automatically selects the best authentication method:
-
-### Production Mode (Secrets Available)
-- **Trigger:** All secrets configured in `ticket-system-secrets`
-- **Method:** Password authentication
-- **User:** `ticket_app_service` (service account)
-- **Benefits:** No token expiry, production-ready, secure
-
-### Development Mode (Secrets Missing)
-- **Trigger:** Secrets not found or incomplete
-- **Method:** OAuth token generation
-- **User:** Your personal Databricks account
-- **Benefits:** Quick local testing without setup
-- **Limitation:** Tokens expire after 1 hour
-
-## 📚 How It Works
-
-### config.py
-
-```python
-def get_secret(scope: str, key: str, default: Optional[str] = None):
-    """Try Databricks secrets first, fall back to env vars."""
-    try:
-        return dbutils.secrets.get(scope=scope, key=key)
-    except Exception:
-        return os.environ.get(key.upper().replace('-', '_'), default)
-```
-
-### database.py
-
-```python
-def get_connection(self):
-    """Connect using password or OAuth based on config."""
-    if self.config.use_oauth:
-        # Generate fresh OAuth token
-        password = self._get_fresh_token()
-    else:
-        # Use password from secrets
-        password = self.config.password
-    
-    return psycopg2.connect(
-        host=self.config.host,
-        user=self.config.user,
-        password=password,
-        ...
-    )
-```
-
-## ⭕ GitHub Safety
-
-### ✅ Safe to Commit
-
-- `app.py`, `config.py`, `database.py`, `models.py`, `utils.py`
-- `app.yaml`
-- `requirements.txt`
-- `README.md`, `SECURITY_SETUP.md`
-- `.gitignore`
-
-**Why?** No credentials in code - everything reads from secrets!
-
-### ❌ NEVER Commit
-
-- `.env` files with credentials
-- Password strings or tokens
-- `secrets.yaml` or `credentials.json`
-- Personal configuration files
-
-**Protected by `.gitignore`:**
-```gitignore
-*.pem
-*.key
-*.secret
-.env
-.env.local
-secrets.yaml
-secrets.json
-*.credentials
-```
-
-## 🔄 Rotating Credentials
-
-To rotate the service account password:
-
-```sql
--- Connect as admin
-ALTER ROLE ticket_app_service WITH PASSWORD 'new-secure-password';
-```
-
-Then update the secret:
-```bash
-databricks secrets put-secret ticket-system-secrets db-password --string-value "new-secure-password"
-```
-
-No code changes needed!
-
-## 🎯 Best Practices
-
-1. ✅ **Use secrets for all credentials**
-2. ✅ **Never hardcode passwords**
-3. ✅ **Use service accounts, not personal accounts**
-4. ✅ **Grant minimum required permissions**
-5. ✅ **Rotate credentials periodically**
-6. ✅ **Use `.gitignore` to protect secrets**
-7. ✅ **Review code before committing**
-
-## ❓ Troubleshooting
-
-### "PERMISSION_DENIED" Error
-
-**Problem:** App can't read secrets
-
-**Solution:** Ensure your user/service principal has access to the secret scope:
-```bash
-databricks secrets put-acl ticket-system-secrets <user-or-sp> READ
-```
-
-### "authentication failed for user" Error
-
-**Problem:** Wrong password or user doesn't exist
-
-**Solution:** Verify the service account exists and password is correct:
-```sql
-SELECT rolname FROM pg_roles WHERE rolname = 'ticket_app_service';
-```
-
-### "Secrets not found" Warning
-
-**Problem:** Running in development mode without secrets
-
-**Solution:** Either:
-1. Configure secrets (see Step 1)
-2. Continue using OAuth mode for testing
-
-### Connection Timeout
-
-**Problem:** Can't reach database host
-
-**Solution:** Verify:
-1. Endpoint is running (`w.postgres.get_endpoint(...)`)
-2. Host address is correct
-3. Port 5432 is accessible
-4. SSL mode is `require`
-
-## 📞 Support
-
-For security issues, contact your Databricks admin or workspace owner.
-
-**DO NOT** share passwords or tokens in Slack, email, or tickets!

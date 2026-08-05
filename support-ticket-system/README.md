@@ -1,6 +1,6 @@
 # Support Ticket System
 
-A beautiful, production-ready support ticket management system built with Streamlit and backed by Databricks Lakebase Postgres.
+A support ticket management system built with Streamlit and backed by Databricks Lakebase Postgres, deployed as a Databricks App.
 
 ## 🎯 Features
 
@@ -10,7 +10,7 @@ A beautiful, production-ready support ticket management system built with Stream
 * **Status Management** - Update ticket status (open, in_progress, resolved)
 * **Message Threading** - Add messages to tickets for collaborative support
 * **Real-time Stats** - Dashboard showing ticket counts by status
-* **Email Validation** - Ensures valid user identification
+* **Authenticated Identity** - The author is taken from the Databricks-authenticated user, not typed in
 * **Beautiful UI** - Gradient background, status badges, and clean cards
 
 ## 📚 Project Structure
@@ -36,7 +36,8 @@ support-ticket-system/
 * **database.py** - Database connection management with OAuth token refresh, repository pattern for tickets and messages
 * **models.py** - Data classes (Ticket, Message, TicketStats) with business logic
 * **utils.py** - Reusable UI components, validation functions, and styling
-* **app.yaml** - Databricks Apps configuration (command, resources)
+* **app.yaml** - Databricks Apps runtime configuration (command and env only)
+* **../databricks.yml** - Asset bundle: app definition and its Lakebase resource
 * **requirements.txt** - Python package dependencies
 
 ## 💾 Database Schema
@@ -76,11 +77,22 @@ CREATE TABLE ticket_messages (
 ### Deploy the App
 
 ```bash
-# From the Databricks CLI
-apps deploy support-ticket-system --source-code-path /Workspace/Users/<your-email>/ticket-system/support-ticket-system
+databricks sync ./support-ticket-system \
+  "/Workspace/Users/<your-email>/ticket-system/support-ticket-system" --profile <PROFILE>
+
+databricks apps deploy support-ticket-system \
+  --source-code-path "/Workspace/Users/<your-email>/ticket-system/support-ticket-system" \
+  --profile <PROFILE>
 ```
 
-Or use the Databricks Apps UI to deploy from this workspace folder.
+The Lakebase database must be attached to the app as a `postgres` resource —
+see `../databricks.yml` for the declaration, and `SECURITY_SETUP.md` for the
+grants the app's service principal needs on existing tables.
+
+`databricks.yml` describes the same app as an asset bundle, which is the
+reproducible way to deploy it. Note that adopting the bundle for the *existing*
+app means recreating it: bundles can only create apps they own, and a new app
+gets a new service principal, so the Postgres grants must be reapplied.
 
 ### Environment Variables
 
@@ -103,8 +115,9 @@ This application follows several best practices:
 3. **Configuration Management** - `config.py` centralizes all configuration with environment variable support
 4. **Separation of Concerns** - UI logic (utils.py), business logic (models.py), and data access (database.py) are cleanly separated
 5. **Validation** - Input validation is centralized in `utils.py`
-6. **Connection Pooling** - Uses Streamlit's `@st.cache_resource` for efficient connection reuse
-7. **OAuth Token Refresh** - Automatic token refresh for Lakebase authentication
+6. **Connection Pooling** - A `ThreadedConnectionPool` held in `@st.cache_resource`, shared across sessions
+7. **OAuth Token Refresh** - The pool is rebuilt every 45 minutes, before the one-hour Lakebase token expires
+8. **Read Caching** - `@st.cache_data` keeps reruns from re-querying Postgres; caches are cleared after writes
 
 ### Code Organization
 
@@ -122,11 +135,16 @@ The database includes sample tickets with:
 
 ## 🔒 Security
 
-* OAuth-based authentication with automatic token refresh
+* No stored credentials — connections use short-lived OAuth tokens minted for
+  the app's service principal
 * SSL-required database connections
-* Email validation for user identification
-* Input validation and sanitization
+* Author identity comes from the Databricks-authenticated user
+  (`X-Forwarded-Email`), not from user input
+* Input validation for titles and messages
 * SQL injection protection via parameterized queries
+* Errors are logged server-side; stack traces are never rendered in the browser
+
+See `SECURITY_SETUP.md` for the full credential model.
 
 ## 🧑‍💻 Authors
 

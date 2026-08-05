@@ -1,0 +1,38 @@
+# Databricks Asset Bundle for the Support Ticket System.
+#
+# Deploying through the bundle keeps the app's code AND its resource wiring
+# (the Lakebase database) in version control, so the deployment is reproducible
+# instead of a one-off snapshot of a workspace folder.
+#
+#   databricks bundle validate --profile <PROFILE>
+#   databricks bundle deploy -t dev --profile <PROFILE>
+#   databricks bundle run support_ticket_system -t dev --profile <PROFILE>
+
+bundle:
+  name: ticket-system
+
+resources:
+  apps:
+    support_ticket_system:
+      name: support-ticket-system
+      description: Support ticket management backed by Lakebase Postgres
+      source_code_path: ./support-ticket-system
+      resources:
+        - name: postgres
+          description: Lakebase Postgres backing the support ticket system
+          postgres:
+            branch: projects/ticket-system/branches/production
+            database: projects/ticket-system/branches/production/databases/databricks-postgres
+            permission: CAN_CONNECT_AND_CREATE
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://dbc-a864589e-5194.cloud.databricks.com
+
+  prod:
+    mode: production
+    workspace:
+      host: https://dbc-a864589e-5194.cloud.databricks.com
