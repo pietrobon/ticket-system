@@ -234,54 +234,57 @@ def render_ticket_list() -> None:
 
     st.subheader("Tickets")
 
+    # Every filter is bound to session state through `key`. Passing `index=`,
+    # `default=` or `value=` back in from session state would change the
+    # widget's identity on the rerun that follows a change, and Streamlit
+    # would discard that change — the widget would only stick on a second
+    # click. init_session_state() seeds the starting values.
     status_col, search_col = st.columns([3, 2], vertical_alignment="center")
     with status_col:
-        selected = st.segmented_control(
+        st.segmented_control(
             "Status",
             options=list(STATUS_LABELS),
             format_func=lambda value: STATUS_LABELS[value],
-            default=st.session_state.status_filter,
+            key="status_filter",
             label_visibility="collapsed",
         )
-        st.session_state.status_filter = selected or "All"
     with search_col:
-        st.session_state.search = st.text_input(
+        st.text_input(
             "Search",
-            value=st.session_state.search,
             placeholder="Search tickets",
             icon=":material/search:",
+            key="search",
             label_visibility="collapsed",
         )
 
     priority_col, category_col = st.columns(2)
     with priority_col:
-        st.session_state.priority_filter = st.selectbox(
+        st.selectbox(
             "Priority",
             options=["All", *app_config.ticket_priorities],
-            index=(["All", *app_config.ticket_priorities]
-                   .index(st.session_state.priority_filter)),
             format_func=lambda value: (
                 "Any priority" if value == "All"
                 else TicketPriority.from_string(value).display_name()
             ),
+            key="priority_filter",
             label_visibility="collapsed",
         )
     with category_col:
-        st.session_state.category_filter = st.selectbox(
+        st.selectbox(
             "Category",
             options=["All", *app_config.ticket_categories],
-            index=(["All", *app_config.ticket_categories]
-                   .index(st.session_state.category_filter)),
             format_func=lambda value: (
                 "Any category" if value == "All" else value.title()
             ),
+            key="category_filter",
             label_visibility="collapsed",
         )
 
-    status_filter = st.session_state.status_filter
-    priority_filter = st.session_state.priority_filter
-    category_filter = st.session_state.category_filter
-    search = st.session_state.search.strip().lower()
+    # Deselecting a segmented control yields None, which means "no filter".
+    status_filter = st.session_state.status_filter or "All"
+    priority_filter = st.session_state.priority_filter or "All"
+    category_filter = st.session_state.category_filter or "All"
+    search = (st.session_state.search or "").strip().lower()
 
     visible = [
         ticket for ticket in tickets
