@@ -1,8 +1,10 @@
 # Python dependencies for Support Ticket System.
 # Versions are pinned so a redeploy builds exactly what was tested.
 
-# Web framework (also preinstalled in the Apps runtime; pinned for determinism)
-streamlit==1.38.0
+# Web framework. The Apps runtime preinstalls 1.38, which predates st.badge,
+# st.segmented_control, st.dialog and the theme options in .streamlit/config.toml,
+# so a newer version is installed at build time.
+streamlit==1.61.0
 
 # Postgres driver — NOT preinstalled in the Apps runtime, required for Lakebase
 psycopg2-binary==2.9.10

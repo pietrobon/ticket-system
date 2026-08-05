@@ -1,0 +1,19 @@
+# Visual identity for the app. Everything here used to be hand-written CSS
+# injected at runtime; Streamlit's theme system does it natively and stays
+# consistent across every widget.
+
+[theme]
+base = "light"
+primaryColor = "#4F46E5"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F6F7FB"
+textColor = "#1B1F2A"
+linkColor = "#4F46E5"
+borderColor = "#E3E6EE"
+showWidgetBorder = true
+baseRadius = "large"
+baseFontSize = 15
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = "none"

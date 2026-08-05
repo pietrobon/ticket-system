@@ -164,14 +164,14 @@ class AppConfig:
 
     page_title: str = "Support Ticket System"
     page_icon: str = "🎫"
-    layout: str = "wide"
+    layout: str = "centered"
     initial_sidebar_state: str = "expanded"
 
     # Status options
     ticket_statuses: tuple = ('open', 'in_progress', 'resolved')
 
     # UI settings
-    tickets_per_page: int = 20
+    tickets_per_page: int = 100
     max_message_length: int = 5000
 
     # How long cached reads stay fresh, in seconds

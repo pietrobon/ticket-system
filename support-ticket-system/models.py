@@ -39,26 +39,31 @@ class TicketStatus(Enum):
         """
         return self.value.replace('_', ' ').title()
     
-    def css_class(self) -> str:
-        """Get CSS class name for styling this status.
-        
+    def badge_color(self) -> str:
+        """Get the Streamlit badge color for this status.
+
         Returns:
-            CSS class name
-        """
-        return f"status-{self.value}"
-    
-    def color(self) -> str:
-        """Get color hex code for this status.
-        
-        Returns:
-            Hex color code
+            A color name accepted by st.badge
         """
         colors = {
-            self.OPEN: "#3b82f6",
-            self.IN_PROGRESS: "#f59e0b",
-            self.RESOLVED: "#10b981"
+            TicketStatus.OPEN: "blue",
+            TicketStatus.IN_PROGRESS: "orange",
+            TicketStatus.RESOLVED: "green",
         }
-        return colors.get(self, "#6b7280")
+        return colors.get(self, "gray")
+
+    def icon(self) -> str:
+        """Get the Material icon for this status.
+
+        Returns:
+            A Streamlit Material icon token
+        """
+        icons = {
+            TicketStatus.OPEN: ":material/radio_button_unchecked:",
+            TicketStatus.IN_PROGRESS: ":material/pending:",
+            TicketStatus.RESOLVED: ":material/check_circle:",
+        }
+        return icons.get(self, ":material/help:")
 
 
 @dataclass
